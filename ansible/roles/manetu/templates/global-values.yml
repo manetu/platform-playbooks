@@ -25,6 +25,10 @@ global:
         enabled: {{ manetu_gateway_tls }}
       http:
         httpsRedirect: {{ manetu_http_redirect }}
+    istio:
+      peerAuthentication:
+        enabled: true
+        mode: "{{ manetu_peer_mtls_mode }}"
     kafka:
       alterTopics: true
       createTopics: true

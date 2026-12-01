@@ -5,18 +5,33 @@
   when: manetu_registry_login
   shell: helm registry login {{ manetu_registry_dns }} -u {{ manetu_registry_username }} -p {{ manetu_registry_password }}
 
-- name: Install PeerAuthentication
+# The manetu-platform chart now renders the namespace-wide PeerAuthentication itself, with the mode passed in
+# global.manetu.istio.peerAuthentication (see templates/global-values.yml).  Earlier playbooks created it
+# directly; mark that resource as owned by the "manetu" release so Helm adopts it on this upgrade instead of
+# refusing to create a duplicate.  mTLS stays in force throughout.
+- name: Look up a PeerAuthentication created by earlier playbooks
+  kubernetes.core.k8s_info:
+    api_version: security.istio.io/v1beta1
+    kind: PeerAuthentication
+    name: manetu-peer-authentication
+    namespace: "{{ manetu_namespace }}"
+  register: manetu_peer_authentication
+
+- name: Hand the existing PeerAuthentication to the manetu Helm release
+  when: manetu_peer_authentication.resources | length > 0
   kubernetes.core.k8s:
-    state: present
+    state: patched
+    api_version: security.istio.io/v1beta1
+    kind: PeerAuthentication
+    name: manetu-peer-authentication
     namespace: "{{ manetu_namespace }}"
     definition:
-      apiVersion: security.istio.io/v1beta1
-      kind: PeerAuthentication
       metadata:
-        name: manetu-peer-authentication
-      spec:
-        mtls:
-          mode: "{{ manetu_peer_mtls_mode }}"
+        labels:
+          app.kubernetes.io/managed-by: Helm
+        annotations:
+          meta.helm.sh/release-name: manetu
+          meta.helm.sh/release-namespace: "{{ manetu_namespace }}"
 
 - include_tasks: platform.yml
   when: mp_test_enabled == false
