@@ -5,11 +5,40 @@
   when: manetu_registry_login
   shell: helm registry login {{ manetu_registry_dns }} -u {{ manetu_registry_username }} -p {{ manetu_registry_password }}
 
-# The manetu-platform chart now renders the namespace-wide PeerAuthentication itself, with the mode passed in
-# global.manetu.istio.peerAuthentication (see templates/global-values.yml).  Earlier playbooks created it
-# directly; mark that resource as owned by the "manetu" release so Helm adopts it on this upgrade instead of
-# refusing to create a duplicate.  mTLS stays in force throughout.
+# Newer manetu-platform charts render the namespace-wide PeerAuthentication themselves, with the mode passed in
+# global.manetu.istio.peerAuthentication (see templates/global-values.yml).  Older charts don't, so look in the
+# chart being installed rather than assuming: with an older chart, create or update it here as before.
+- name: Check whether the manetu-platform chart renders the PeerAuthentication
+  ansible.builtin.shell: |
+    set -o pipefail
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
+    helm pull {{ manetu_platform_chart_ref }} --version {{ manetu_platform_version }} --untar -d "$dir" >/dev/null
+    if [ -f "$dir/manetu-platform/templates/istio-peerauthentication.yaml" ]; then echo chart; else echo playbooks; fi
+  args:
+    executable: /bin/bash
+  register: manetu_peer_authentication_owner
+  changed_when: false
+  check_mode: false
+
+- name: Install PeerAuthentication (chart doesn't render it)
+  when: manetu_peer_authentication_owner.stdout == "playbooks"
+  kubernetes.core.k8s:
+    state: present
+    namespace: "{{ manetu_namespace }}"
+    definition:
+      apiVersion: security.istio.io/v1beta1
+      kind: PeerAuthentication
+      metadata:
+        name: manetu-peer-authentication
+      spec:
+        mtls:
+          mode: "{{ manetu_peer_mtls_mode }}"
+
+# Earlier playbooks created the resource directly; mark it as owned by the "manetu" release so Helm adopts it on
+# this upgrade instead of refusing to create a duplicate.  mTLS stays in force throughout.
 - name: Look up a PeerAuthentication created by earlier playbooks
+  when: manetu_peer_authentication_owner.stdout == "chart"
   kubernetes.core.k8s_info:
     api_version: security.istio.io/v1beta1
     kind: PeerAuthentication
@@ -18,7 +47,9 @@
   register: manetu_peer_authentication
 
 - name: Hand the existing PeerAuthentication to the manetu Helm release
-  when: manetu_peer_authentication.resources | length > 0
+  when:
+    - manetu_peer_authentication_owner.stdout == "chart"
+    - manetu_peer_authentication.resources | length > 0
   kubernetes.core.k8s:
     state: patched
     api_version: security.istio.io/v1beta1
@@ -32,6 +63,29 @@
         annotations:
           meta.helm.sh/release-name: manetu
           meta.helm.sh/release-namespace: "{{ manetu_namespace }}"
+
+# Istio applies only the oldest namespace-wide PeerAuthentication in a namespace, so another one could override
+# manetu_peer_mtls_mode (and the identity provider's internalApi.authz: enforce relies on STRICT).
+- name: Look for other namespace-wide PeerAuthentications
+  kubernetes.core.k8s_info:
+    api_version: security.istio.io/v1beta1
+    kind: PeerAuthentication
+    namespace: "{{ manetu_namespace }}"
+  register: manetu_namespace_peer_authentications
+
+- name: Warn about other namespace-wide PeerAuthentications
+  vars:
+    others: >-
+      {{ manetu_namespace_peer_authentications.resources
+         | rejectattr('metadata.name', 'equalto', 'manetu-peer-authentication')
+         | rejectattr('spec.selector', 'defined')
+         | map(attribute='metadata.name') | list }}
+  when: others | length > 0
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: {{ manetu_namespace }} has other namespace-wide PeerAuthentications ({{ others | join(', ') }}).
+      Istio applies only the oldest one, so manetu_peer_mtls_mode ({{ manetu_peer_mtls_mode }}) may not take
+      effect.  Remove them or give them a selector.
 
 - include_tasks: platform.yml
   when: mp_test_enabled == false
