@@ -1,4 +1,4 @@
-# Istio's charts moved: istio-release.storage.googleapis.com (and gcr.io/istio-release) now answer 403.
+# Istio's charts moved: istio-release.storage.googleapis.com now answers 403 (images: see istio_hub).
 # force_update replaces an "istio" repo that a host added earlier with the old URL.
 - name: Add Istio chart repo
   kubernetes.core.helm_repository:
@@ -40,6 +40,7 @@
           tracing:
             sampling: "{{ istio_tracing_sampling }}"
       global:
+        hub: "{{ istio_hub }}"
         proxy:
           resources: "{{ istio_proxy_resources }}"
     wait: true

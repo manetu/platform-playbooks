@@ -1,4 +1,7 @@
 istio_version: 1.30.3
+# Image registry for istiod and the sidecar/gateway proxies. registry.istio.io (the chart default)
+# and gcr.io/istio-release refuse anonymous pulls; Docker Hub still serves the release images.
+istio_hub: docker.io/istio
 istio_install: true
 istio_ingress_enabled: true
 istio_gateway_annotations: {}
