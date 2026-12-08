@@ -1,7 +1,10 @@
+# Istio's charts moved: istio-release.storage.googleapis.com (and gcr.io/istio-release) now answer 403.
+# force_update replaces an "istio" repo that a host added earlier with the old URL.
 - name: Add Istio chart repo
   kubernetes.core.helm_repository:
     name: istio
-    repo_url: "https://istio-release.storage.googleapis.com/charts"
+    repo_url: "https://blob.istio.io/istio-release/charts"
+    force_update: true
 
 - name: Create Istio Namespace with permissions for accessing Manetu
   kubernetes.core.k8s:
